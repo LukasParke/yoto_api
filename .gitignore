@@ -1,4 +1,16 @@
 .env
+.env.*
+
+# Node / frontend
+node_modules/
+dist/
+build/
+.svelte-kit/
+*.tsbuildinfo
+
+# OS
+.DS_Store
+Thumbs.db
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
