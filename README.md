@@ -5,6 +5,16 @@ library, react to live MQTT playback events.
 
 Get a client ID at <https://yoto.dev/get-started/start-here/>.
 
+> **Disclaimer:** This project is an independent, community-driven
+> educational and security-research effort. It is **not affiliated with,
+> endorsed by, or sponsored by Yoto** or Yoto Play Ltd. The API
+> documentation and code here were derived from public documentation and
+> independent observation of network traffic for the purposes of
+> interoperability, education, and responsible security research. Use of
+> this code is at your own risk; you are responsible for complying with
+> Yoto's [Terms of Service](https://www.yotoplay.com/) and any applicable
+> laws. See [SECURITY_RESEARCH.md](SECURITY_RESEARCH.md) for more details.
+
 ## Credit
 
 Thanks to @buzzeddesign for help sniffing the API and @fuatakgun for
@@ -212,4 +222,7 @@ python scripts/probe_mqtt.py       # 30s MQTT capture → mqtt_probe.log
 
 ## Other notes
 
-Not affiliated with Yoto Play in any way.
+This project is an independent community effort and is **not affiliated
+with Yoto Play in any way**. Please review
+[SECURITY_RESEARCH.md](SECURITY_RESEARCH.md) for the full educational-use
+and security-research disclaimer.
