@@ -1,0 +1,13 @@
+{
+  "domain": "yoto",
+  "name": "Yoto",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/lukebrowell/yoto-api/blob/main/yoto-ha/README.md",
+  "iot_class": "cloud_push",
+  "requirements": [
+    "yoto_api==3.2.0"
+  ],
+  "version": "0.1.0"
+}

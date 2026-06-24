@@ -1,0 +1,126 @@
+{
+  "title": "Yoto",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Yoto",
+        "description": "Set up your Yoto account using a developer client ID from https://yoto.dev.",
+        "data": {
+          "client_id": "Client ID"
+        }
+      },
+      "device_code": {
+        "title": "Authenticate with Yoto",
+        "description": "Open {verification_uri_complete} and enter code {user_code} to authorize Home Assistant."
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate with Yoto",
+        "description": "Open {verification_uri_complete} and enter code {user_code} to reauthorize Home Assistant."
+      }
+    },
+    "error": {
+      "auth_error": "Authentication failed. Please check your client ID and try again.",
+      "cannot_connect": "Failed to connect, please check your client ID.",
+      "timeout": "The authentication request timed out. Please try again.",
+      "unknown": "An unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "Account is already configured",
+      "auth_failed": "Authentication failed.",
+      "device_code_timeout": "Device code authorization timed out.",
+      "reauth_successful": "Reauthentication was successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "enable_mqtt": "Enable MQTT events"
+        }
+      }
+    }
+  },
+  "services": {
+    "play_card": {
+      "name": "Play card",
+      "description": "Play a specific card on a Yoto player."
+    },
+    "play_preset": {
+      "name": "Play preset",
+      "description": "Run a scene-like preset action on a Yoto player."
+    },
+    "set_volume_limits": {
+      "name": "Set volume limits",
+      "description": "Set scheduled day/night volume limits for a Yoto player."
+    },
+    "set_sleep_timer": {
+      "name": "Set sleep timer",
+      "description": "Set a sleep timer on a Yoto player."
+    },
+    "request_status": {
+      "name": "Request status",
+      "description": "Request an immediate status update from a Yoto player."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery": {
+        "name": "Battery"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "active_card": {
+        "name": "Active card"
+      },
+      "volume": {
+        "name": "Volume"
+      },
+      "system_volume": {
+        "name": "System volume"
+      },
+      "firmware": {
+        "name": "Firmware"
+      },
+      "power_source": {
+        "name": "Power source"
+      }
+    },
+    "binary_sensor": {
+      "online": {
+        "name": "Online"
+      },
+      "charging": {
+        "name": "Charging"
+      },
+      "headphones": {
+        "name": "Headphones"
+      },
+      "bluetooth": {
+        "name": "Bluetooth"
+      },
+      "sleep_timer": {
+        "name": "Sleep timer"
+      }
+    },
+    "number": {
+      "day_max_volume_limit": {
+        "name": "Day max volume limit"
+      },
+      "night_max_volume_limit": {
+        "name": "Night max volume limit"
+      }
+    },
+    "time": {
+      "day_time": {
+        "name": "Day time"
+      },
+      "night_time": {
+        "name": "Night time"
+      }
+    }
+  }
+}

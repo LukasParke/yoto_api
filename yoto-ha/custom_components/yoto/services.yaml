@@ -1,0 +1,147 @@
+play_card:
+  name: Play card
+  description: Play a specific card on a Yoto player.
+  target:
+    device:
+      integration: yoto
+  fields:
+    card_id:
+      name: Card ID
+      description: The ID of the card to play.
+      required: true
+      selector:
+        text:
+    chapter_key:
+      name: Chapter key
+      description: Optional chapter key to start from.
+      selector:
+        text:
+    track_key:
+      name: Track key
+      description: Optional track key to start from.
+      selector:
+        text:
+    seconds_in:
+      name: Seconds in
+      description: Optional position to start playback from in seconds.
+      selector:
+        number:
+          min: 0
+          max: 86400
+          mode: box
+    cutoff:
+      name: Cutoff
+      description: Optional cutoff position in seconds.
+      selector:
+        number:
+          min: 0
+          max: 86400
+          mode: box
+    volume:
+      name: Volume
+      description: Optional volume to set before playing (0-100).
+      selector:
+        number:
+          min: 0
+          max: 100
+          mode: slider
+
+play_preset:
+  name: Play preset
+  description: Play a preset media item with optional volume and sleep timer.
+  target:
+    device:
+      integration: yoto
+  fields:
+    media_type:
+      name: Media type
+      description: Type of media to play.
+      required: true
+      selector:
+        select:
+          options:
+            - label: Card
+              value: card
+            - label: Yoto Daily
+              value: yoto_daily
+            - label: Yoto Radio
+              value: yoto_radio
+    media_id:
+      name: Media ID
+      description: The ID of the media (required for card type).
+      selector:
+        text:
+    volume:
+      name: Volume
+      description: Optional volume to set before playing (0-100).
+      selector:
+        number:
+          min: 0
+          max: 100
+          mode: slider
+    chapter_key:
+      name: Chapter key
+      description: Optional chapter key.
+      selector:
+        text:
+    track_key:
+      name: Track key
+      description: Optional track key.
+      selector:
+        text:
+    sleep_timer:
+      name: Sleep timer
+      description: Optional sleep timer in seconds.
+      selector:
+        number:
+          min: 0
+          max: 7200
+          mode: slider
+
+set_volume_limits:
+  name: Set volume limits
+  description: Set scheduled day/night volume limits.
+  target:
+    device:
+      integration: yoto
+  fields:
+    day_max_volume_limit:
+      name: Day max volume limit
+      description: Maximum volume allowed during day mode.
+      selector:
+        number:
+          min: 0
+          max: 100
+          mode: slider
+    night_max_volume_limit:
+      name: Night max volume limit
+      description: Maximum volume allowed during night mode.
+      selector:
+        number:
+          min: 0
+          max: 100
+          mode: slider
+
+set_sleep_timer:
+  name: Set sleep timer
+  description: Set a sleep timer on a Yoto player.
+  target:
+    device:
+      integration: yoto
+  fields:
+    seconds:
+      name: Seconds
+      description: Sleep timer duration in seconds.
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 7200
+          mode: slider
+
+request_status:
+  name: Request status
+  description: Request an immediate status update from a Yoto player.
+  target:
+    device:
+      integration: yoto
