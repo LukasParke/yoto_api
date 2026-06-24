@@ -1,0 +1,50 @@
+{
+  "name": "yoto-sdk",
+  "version": "1.0.0",
+  "description": "Best-in-class TypeScript SDK for the Yoto REST and MQTT APIs",
+  "keywords": ["yoto", "sdk", "api", "typescript", "async"],
+  "homepage": "https://github.com/cdnninja/yoto_api",
+  "bugs": {
+    "url": "https://github.com/cdnninja/yoto_api/issues"
+  },
+  "author": "Yoto SDK Contributors",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cdnninja/yoto_api.git"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs,esm --dts --sourcemap --clean",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "mqtt": "^5.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.4.0",
+    "vitest": "^1.5.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
