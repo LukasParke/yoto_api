@@ -1,0 +1,2672 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Yoto REST API",
+    "description": "Unofficial OpenAPI specification for the Yoto REST API, reverse-engineered\nfrom the `yoto_api` Python client (v3.2.0) and live traffic observation.\n\n**Base URL:** `https://api.yotoplay.com`\n\n**Authentication:** OAuth 2.0 via Auth0 (`login.yotoplay.com`). The Yoto\nAPI accepts a Bearer token in the `Authorization` header. Tokens are\nobtained through the device-code flow or by refreshing an existing\nrefresh token.\n\n**MQTT companion:** Player commands (play, pause, volume, etc.) are sent\nover MQTT for low latency (~50 ms). This document documents the REST\nsurface only; see `x-mqtt` extensions on relevant paths for the\nequivalent MQTT topics.\n\n**Scope note:** The `family:device-status:view` scope is required for\n`GET /device-v2/{deviceId}/status`. When absent, clients should fall back\nto reading `device.status` from `GET /device-v2/{deviceId}/config`.\n",
+    "version": "2024-06-06",
+    "contact": {
+      "name": "Yoto Developers",
+      "url": "https://yoto.dev"
+    },
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/licenses/MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.yotoplay.com",
+      "description": "Yoto Production API"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Authentication",
+      "description": "Auth0 OAuth 2.0 endpoints. These live on `login.yotoplay.com`, not\n`api.yotoplay.com`, but are included here for completeness.\n"
+    },
+    {
+      "name": "Devices",
+      "description": "Device inventory, configuration, and status. A \"device\" is a Yoto\nPlayer or Yoto Mini.\n"
+    },
+    {
+      "name": "Player Commands",
+      "description": "Endpoints that trigger player-side actions. Note that most commands\n(play, pause, volume) are published over MQTT for latency; only the\nstatus-push command and settings writes are exposed over REST.\n"
+    },
+    {
+      "name": "Library",
+      "description": "Card library, card metadata, and user-defined groups. Cards are audio\ncontent identified by a short code (e.g. `iYIMF`).\n"
+    },
+    {
+      "name": "Cards",
+      "description": "Public card validation, card linking, and media download. Some endpoints\nrequire no authentication (signature-based validation); others require\nOAuth or device certificate auth.\n"
+    },
+    {
+      "name": "Device Provisioning",
+      "description": "Device lifecycle endpoints that use X.509 device certificates instead of\nOAuth tokens. These are called by the player firmware during setup and\nOTA checks.\n"
+    },
+    {
+      "name": "Content",
+      "description": "Yoto Store catalog and content management.\n"
+    },
+    {
+      "name": "User",
+      "description": "Family and account management.\n"
+    },
+    {
+      "name": "Sync",
+      "description": "Content synchronization service on `sync.api.yotoplay.com`.\n"
+    }
+  ],
+  "paths": {
+    "/oauth/device/code": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Start device-code flow",
+        "description": "Initiates an OAuth 2.0 device authorization grant. The response\ncontains a `verification_uri_complete` that the user must open in\na browser to authorize the application.\n",
+        "servers": [
+          {
+            "url": "https://login.yotoplay.com"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client_id",
+                  "audience",
+                  "scope"
+                ],
+                "properties": {
+                  "client_id": {
+                    "type": "string",
+                    "description": "Yoto client ID from https://yoto.dev"
+                  },
+                  "audience": {
+                    "type": "string",
+                    "default": "https://api.yotoplay.com"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "default": "offline_access",
+                    "description": "Space-separated scopes. `offline_access` is required\nfor refresh tokens. `family:device-status:view` is\noptional but enables the dedicated `/status` endpoint.\n"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device code issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "device_code",
+                    "user_code",
+                    "verification_uri",
+                    "verification_uri_complete",
+                    "expires_in",
+                    "interval"
+                  ],
+                  "properties": {
+                    "device_code": {
+                      "type": "string"
+                    },
+                    "user_code": {
+                      "type": "string"
+                    },
+                    "verification_uri": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "verification_uri_complete": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "expires_in": {
+                      "type": "integer",
+                      "description": "Seconds until the code expires (default 300)"
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "description": "Polling interval in seconds (default 5)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/token": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Exchange device code or refresh token for access token",
+        "description": "Two grant types are supported:\n1. `urn:ietf:params:oauth:grant-type:device_code` \u2014 poll until the\n   user completes authorization.\n2. `refresh_token` \u2014 exchange a stored refresh token for a new\n   access token.\n",
+        "servers": [
+          {
+            "url": "https://login.yotoplay.com"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "title": "Device code",
+                    "type": "object",
+                    "required": [
+                      "grant_type",
+                      "device_code",
+                      "client_id",
+                      "audience"
+                    ],
+                    "properties": {
+                      "grant_type": {
+                        "type": "string",
+                        "enum": [
+                          "urn:ietf:params:oauth:grant-type:device_code"
+                        ]
+                      },
+                      "device_code": {
+                        "type": "string"
+                      },
+                      "client_id": {
+                        "type": "string"
+                      },
+                      "audience": {
+                        "type": "string",
+                        "default": "https://api.yotoplay.com"
+                      }
+                    }
+                  },
+                  {
+                    "title": "Refresh token",
+                    "type": "object",
+                    "required": [
+                      "grant_type",
+                      "refresh_token",
+                      "client_id",
+                      "audience"
+                    ],
+                    "properties": {
+                      "grant_type": {
+                        "type": "string",
+                        "enum": [
+                          "refresh_token"
+                        ]
+                      },
+                      "refresh_token": {
+                        "type": "string"
+                      },
+                      "client_id": {
+                        "type": "string"
+                      },
+                      "audience": {
+                        "type": "string",
+                        "default": "https://api.yotoplay.com"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "access_token",
+                    "refresh_token",
+                    "expires_in",
+                    "token_type"
+                  ],
+                  "properties": {
+                    "access_token": {
+                      "type": "string",
+                      "description": "JWT access token (Auth0)"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    },
+                    "id_token": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "token_type": {
+                      "type": "string",
+                      "example": "Bearer"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "example": "openid profile offline_access family:device-status:view"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authorization pending (`error: authorization_pending`),\nslow down (`error: slow_down`), or expired (`error: expired_token`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "authorization_pending",
+                        "slow_down",
+                        "expired_token",
+                        "access_denied"
+                      ]
+                    },
+                    "error_description": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-v2/devices/mine": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "List my devices",
+        "description": "Returns all Yoto players associated with the authenticated account,\nincluding their online state.\n",
+        "operationId": "listDevices",
+        "responses": {
+          "200": {
+            "description": "Device list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "devices"
+                  ],
+                  "properties": {
+                    "devices": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Device"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "devices": [
+                    {
+                      "deviceId": "abc123",
+                      "name": "Bedroom Player",
+                      "online": true,
+                      "deviceType": "v3e",
+                      "deviceFamily": "v3",
+                      "deviceGroup": null,
+                      "generation": "gen3",
+                      "formFactor": "standard",
+                      "releaseChannel": "general",
+                      "hasUserGivenName": true
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-v2/{deviceId}/config": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Get player configuration and identity",
+        "description": "Returns the player's settings (`device.config`), hardware identity\n(`device.mac`, `device.deviceType`, etc.), and a cached runtime\nstatus block (`device.status`).\n\n**Fallback behavior:** When the access token lacks the\n`family:device-status:view` scope, this endpoint's `device.status`\nsub-block can be used as a substitute for `GET /status`.\n",
+        "operationId": "getPlayerConfig",
+        "responses": {
+          "200": {
+            "description": "Player config",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "device"
+                  ],
+                  "properties": {
+                    "device": {
+                      "$ref": "#/components/schemas/DeviceWithConfig"
+                    }
+                  }
+                },
+                "example": {
+                  "device": {
+                    "deviceId": "abc123",
+                    "name": "Bedroom Player",
+                    "online": true,
+                    "releaseChannelVersion": "4.2.1",
+                    "popCode": "A1B2",
+                    "activationPopCode": "C3D4",
+                    "releaseChannelId": "rc-general",
+                    "deviceType": "v3e",
+                    "deviceFamily": "v3",
+                    "deviceGroup": "grp1",
+                    "mac": "00:11:22:33:44:55",
+                    "geoTimezone": "Europe/London",
+                    "errorCode": null,
+                    "config": {
+                      "dayTime": "07:30",
+                      "dayDisplayBrightness": "100",
+                      "ambientColour": "#40bfd9",
+                      "maxVolumeLimit": "8",
+                      "dayYotoDaily": "yoto-daily-123",
+                      "dayYotoRadio": "yoto-radio-456",
+                      "daySoundsOff": "0",
+                      "nightTime": "19:00",
+                      "nightDisplayBrightness": "auto",
+                      "nightAmbientColour": "#194a55",
+                      "nightMaxVolumeLimit": "16",
+                      "nightYotoDaily": "",
+                      "nightYotoRadio": "",
+                      "nightSoundsOff": "1",
+                      "clockFace": "digital-sun",
+                      "hourFormat": "24",
+                      "bluetoothEnabled": "1",
+                      "btHeadphonesEnabled": true,
+                      "headphonesVolumeLimited": false,
+                      "repeatAll": true,
+                      "shutdownTimeout": "3600",
+                      "displayDimTimeout": "180",
+                      "displayDimBrightness": "10",
+                      "locale": "en",
+                      "timezone": "Europe/London",
+                      "systemVolume": "100",
+                      "volumeLevel": "safe",
+                      "logLevel": "error",
+                      "showDiagnostics": false,
+                      "pauseVolumeDown": true,
+                      "pausePowerButton": true,
+                      "alarms": [
+                        "1111100,07:30,s1,,,8,1"
+                      ]
+                    },
+                    "status": {
+                      "activeCard": "none",
+                      "ssid": "MyWiFi",
+                      "wifiStrength": -45,
+                      "nightlightMode": "off",
+                      "batteryLevel": 85,
+                      "volume": 100,
+                      "userVolume": 50,
+                      "als": 120,
+                      "freeDisk": 1234567890,
+                      "totalDisk": 16000000000,
+                      "upTime": 3600,
+                      "utcTime": 1717699200,
+                      "utcOffset": 3600,
+                      "charging": 0,
+                      "headphones": 0,
+                      "bluetoothHp": 0,
+                      "bgDownload": 1,
+                      "powerSrc": 0,
+                      "cardInserted": 0,
+                      "day": 1,
+                      "temp": "24:18",
+                      "updatedAt": "2024-06-06T17:15:00Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Update player configuration",
+        "description": "Updates player settings. The payload is a **partial** update under\n`config`; omitted keys are left unchanged by the server.\n\n**Alarm replacement:** If `alarms` is included, the server treats\nthe array as the **complete** new list (read-modify-write on the\nclient side is recommended).\n\n**Type quirks:** The API accepts strings for most numeric and\nboolean fields (e.g. `\"1\"` for true, `\"0\"` for false, `\"100\"` for\nbrightness). The official client library normalizes these to proper\nPython types on read/write.\n",
+        "operationId": "updatePlayerConfig",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "deviceId",
+                  "config"
+                ],
+                "properties": {
+                  "deviceId": {
+                    "type": "string"
+                  },
+                  "config": {
+                    "$ref": "#/components/schemas/ConfigUpdatePayload"
+                  }
+                }
+              },
+              "example": {
+                "deviceId": "abc123",
+                "config": {
+                  "dayTime": "07:30",
+                  "ambientColour": "#40bfd9",
+                  "maxVolumeLimit": "8",
+                  "daySoundsOff": "0",
+                  "nightDisplayBrightness": "auto",
+                  "repeatAll": true,
+                  "alarms": [
+                    "1111100,07:30,s1,,,8,1",
+                    "0000011,09:00,s2,,,4,0"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Settings updated"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/device-v2/{deviceId}/status": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Get fresh player status",
+        "description": "Returns a typed, real-time telemetry snapshot. This endpoint\nrequires the `family:device-status:view` OAuth scope.\n\n**Fallback:** If the token lacks this scope (or the endpoint\nreturns 403), clients should read `device.status` from\n`GET /device-v2/{deviceId}/config` instead. The field names and\ntypes differ between the two sources.\n",
+        "operationId": "getPlayerStatus",
+        "x-mqtt-fallback": "MQTT `command/status/request` \u2192 `device/{id}/data/status` provides\na subset of these fields with shorter, firmware-native keys.\n",
+        "responses": {
+          "200": {
+            "description": "Player status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerStatus"
+                },
+                "example": {
+                  "deviceId": "abc123",
+                  "isOnline": true,
+                  "updatedAt": "2024-06-06T17:15:00Z",
+                  "uptime": 3600,
+                  "utcTime": 1717699200,
+                  "utcOffsetSeconds": 3600,
+                  "batteryLevelPercentage": 85,
+                  "isCharging": false,
+                  "powerSource": 0,
+                  "networkSsid": "MyWiFi",
+                  "wifiStrength": -45,
+                  "averageDownloadSpeedBytesSecond": 102400,
+                  "isBackgroundDownloadActive": true,
+                  "freeDiskSpaceBytes": 1234567890,
+                  "totalDiskSpaceBytes": 16000000000,
+                  "activeCard": "iYIMF",
+                  "cardInsertionState": 1,
+                  "systemVolumePercentage": 100,
+                  "userVolumePercentage": 50,
+                  "isAudioDeviceConnected": false,
+                  "isBluetoothAudioConnected": false,
+                  "nightlightMode": "off",
+                  "dayMode": 1,
+                  "ambientLightSensorReading": 120,
+                  "temperatureCelcius": "24"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Missing `family:device-status:view` scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-v2/{deviceId}/command/status": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Player Commands"
+        ],
+        "summary": "Request status push (REST)",
+        "description": "Sends a request to the player to push its current status. This\nendpoint is **acknowledged but does not trigger an MQTT status\npublication** in practice.\n\n**Recommended:** Use the MQTT topic\n`device/{deviceId}/command/status/request` instead, which the\nfirmware responds to within ~150 ms by publishing\n`device/{deviceId}/data/status`.\n",
+        "operationId": "requestStatusPushREST",
+        "x-mqtt-equivalent": {
+          "publish": {
+            "topic": "device/{deviceId}/command/status/request",
+            "payload": null
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Command acknowledged"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/card/family/library": {
+      "post": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Add card to family library",
+        "description": "Adds a card to the authenticated user's family library.\nDiscovered via firmware string analysis.\n",
+        "operationId": "addCardToLibrary",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cardId"
+                ],
+                "properties": {
+                  "cardId": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "cardId": "iYIMF"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Card added"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/card/{cardId}": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Library",
+          "Cards"
+        ],
+        "summary": "Get card detail or validate signature",
+        "description": "Dual-purpose endpoint:\n\n**Authenticated (no `p` param):** Returns full card metadata including\nchapter/track hierarchy, track URLs, and cover art. Requires OAuth\nBearer token.\n\n**Public (`?p={signature}`):** Validates a card's per-card signature.\nNo authentication required \u2014 this is the endpoint the player calls when\na physical card is tapped. The `p` query parameter contains a 13-character\nbase62 signature. Cross-card signature reuse returns `isPhysicalCard: true`\nbut `card: null`.\n",
+        "operationId": "getCardDetail",
+        "parameters": [
+          {
+            "name": "p",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "13-character base62 signature (public validation mode)"
+          },
+          {
+            "name": "addToFamily",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "If true and user is authenticated, adds card to library"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Card detail or validation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "title": "Authenticated response",
+                      "type": "object",
+                      "required": [
+                        "card"
+                      ],
+                      "properties": {
+                        "card": {
+                          "$ref": "#/components/schemas/CardDetail"
+                        }
+                      }
+                    },
+                    {
+                      "title": "Public validation response",
+                      "type": "object",
+                      "properties": {
+                        "isPhysicalCard": {
+                          "type": "boolean",
+                          "description": "True if signature is well-formed"
+                        },
+                        "card": {
+                          "$ref": "#/components/schemas/CardDetail",
+                          "nullable": true
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "card": {
+                    "title": "Ladybird Audio Adventures - Outer Space",
+                    "metadata": {
+                      "description": "...",
+                      "author": "Ladybird Audio Adventures"
+                    },
+                    "content": {
+                      "chapters": [
+                        {
+                          "key": "01-INT",
+                          "display": {
+                            "icon16x16": "https://card-content.yotoplay.com/yoto/SwcetJ"
+                          },
+                          "title": "Introduction",
+                          "duration": 349,
+                          "tracks": [
+                            {
+                              "key": "01-INT",
+                              "display": {
+                                "icon16x16": "https://card-content.yotoplay.com/yoto/SwcetJ"
+                              },
+                              "title": "Introduction",
+                              "duration": 349,
+                              "format": "aac",
+                              "channels": "mono",
+                              "type": "audio",
+                              "trackUrl": "https://secure-media.yotoplay.com/yoto/mYZ6T"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/card/family/library/groups": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Get library groups",
+        "description": "Returns user-defined groups (labels) over library cards. A card\ncan belong to multiple groups. Response is a **top-level JSON\narray** (unlike other endpoints which return objects).\n",
+        "operationId": "getCardGroups",
+        "responses": {
+          "200": {
+            "description": "Group list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CardGroup"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "g1",
+                    "name": "Bedtime",
+                    "familyId": "fam1",
+                    "imageId": "img1",
+                    "imageUrl": "https://example/img.png",
+                    "createdAt": "2024-01-02T03:04:05Z",
+                    "lastModifiedAt": "2024-02-03T04:05:06Z",
+                    "items": [
+                      {
+                        "contentId": "cardA",
+                        "addedAt": "2024-01-02T03:04:05Z"
+                      },
+                      {
+                        "contentId": "cardB",
+                        "addedAt": "2024-01-03T03:04:05Z"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/card/details/{cardId}": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Get detailed card metadata",
+        "description": "Returns rich card metadata. Discovered via firmware string analysis.\nResponse shape is similar to `GET /card/{cardId}` but may include\nadditional fields.\n",
+        "operationId": "getCardDetails",
+        "responses": {
+          "200": {
+            "description": "Card detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/card/resolve/{cardId}": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Resolve card with optional library add",
+        "description": "Resolves a card ID to full metadata including track URLs. The\n`addToFamily` parameter auto-adds the card to the user's library.\nDiscovered via firmware string analysis.\n",
+        "operationId": "resolveCard",
+        "parameters": [
+          {
+            "name": "addToFamily",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolved card metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/card/{cardId}/linkUrl": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Generate signed URL for player NFC link",
+        "description": "Called by the **player firmware** when a card is inserted. Returns a\nsigned URL that the player may write back to the NFC tag.\n\n**Auth:** Device certificate (mutual TLS via MQTT context).\n",
+        "operationId": "getPlayerLinkUrl",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Device UID (7-byte hex, no colons)"
+          },
+          {
+            "name": "originalUrl",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Full URL currently on the NFC tag"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/card/{cardId}/linkUrl/user": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Generate signed URL for phone NFC link",
+        "description": "Called by the **Yoto Android app** during \"Link by Phone\" flow. The app\nreads the existing URL from the NFC tag, calls this endpoint, and writes\nthe returned signed URL back to the tag.\n\n**Auth:** OAuth Bearer token.\n",
+        "operationId": "getUserLinkUrl",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "NFC tag serial number (7-byte hex, no colons)"
+          },
+          {
+            "name": "originalUrl",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Full URL currently on the NFC tag"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  }
+                },
+                "example": {
+                  "url": "https://share.yoto.co/p/XXXXX?p=NEW_SIGNATURE"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/card/family/library/{cardId}": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        }
+      ],
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Remove card from family library",
+        "description": "Removes a card from the authenticated user's family library.\nDiscovered via firmware string analysis.\n",
+        "operationId": "removeCardFromLibrary",
+        "responses": {
+          "200": {
+            "description": "Card removed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/card/library/club": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Get club (subscription) cards",
+        "description": "Returns subscription/club cards. Discovered via firmware string analysis.\n",
+        "operationId": "getClubCards",
+        "responses": {
+          "200": {
+            "description": "Club card list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/card/s/{shareId}": {
+      "parameters": [
+        {
+          "name": "shareId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "abc123"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Resolve share link",
+        "description": "Resolves a public share link to card metadata. May be public or\nrequire authentication. Discovered via firmware string analysis.\n",
+        "operationId": "resolveShareLink",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Card metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/card/{cardId}/media/{mediaId}": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        },
+        {
+          "name": "mediaId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "track-01"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Get media download URL",
+        "description": "Returns a presigned URL for downloading audio track content.\nDiscovered via firmware string analysis.\n",
+        "operationId": "getMediaUrl",
+        "parameters": [
+          {
+            "name": "accel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "CDN acceleration flag"
+          },
+          {
+            "name": "nossl",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Allow non-SSL connection"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presigned download URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/device-v2/provision": {
+      "post": {
+        "tags": [
+          "Device Provisioning"
+        ],
+        "summary": "Provision new device",
+        "description": "Provisions a new device during first-time setup. Uses the device's\nembedded X.509 certificate for mutual TLS authentication.\nDiscovered via firmware string analysis.\n",
+        "operationId": "provisionDevice",
+        "security": [
+          {
+            "deviceCert": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Device provisioned"
+          }
+        }
+      }
+    },
+    "/device-v2/provision/verify": {
+      "get": {
+        "tags": [
+          "Device Provisioning"
+        ],
+        "summary": "Verify provision status",
+        "description": "Verifies that the device has been successfully provisioned.\nDiscovered via firmware string analysis.\n",
+        "operationId": "verifyProvision",
+        "security": [
+          {
+            "deviceCert": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provision status"
+          }
+        }
+      }
+    },
+    "/device-v2/popCode": {
+      "post": {
+        "tags": [
+          "Device Provisioning"
+        ],
+        "summary": "Register pairing code",
+        "description": "Registers the 4-digit pairing code shown on the player's display\nduring setup. Discovered via firmware string analysis.\n",
+        "operationId": "registerPopCode",
+        "security": [
+          {
+            "deviceCert": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Code registered"
+          }
+        }
+      }
+    },
+    "/device-v2/version": {
+      "get": {
+        "tags": [
+          "Device Provisioning"
+        ],
+        "summary": "Check firmware version (OTA)",
+        "description": "Checks for firmware OTA updates. Returns the latest version and\ndownload URL. This is the endpoint used by the player's native\nESP-IDF OTA subsystem.\n\n**Auth:** Device certificate.\n",
+        "operationId": "checkFirmwareVersion",
+        "security": [
+          {
+            "deviceCert": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Firmware version info",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "firmwareVersion": {
+                      "type": "string",
+                      "example": "4.2.1"
+                    },
+                    "firmwareDownloadUrl": {
+                      "type": "string",
+                      "format": "uri",
+                      "example": "https://cdn.yotoplay.com/firmware/4.2.1/yoto_mini.bin"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/device-v2/recondition": {
+      "post": {
+        "tags": [
+          "Device Provisioning"
+        ],
+        "summary": "Recondition device",
+        "description": "Device reconditioning / reset endpoint. Discovered via firmware\nstring analysis.\n",
+        "operationId": "reconditionDevice",
+        "security": [
+          {
+            "deviceCert": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reconditioning initiated"
+          }
+        }
+      }
+    },
+    "/device/{deviceId}/command/activity-start": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Player Commands"
+        ],
+        "summary": "Legacy activity start",
+        "description": "Legacy v1 activity start command. Discovered via firmware string\nanalysis.\n",
+        "operationId": "legacyActivityStart",
+        "responses": {
+          "200": {
+            "description": "Command acknowledged"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/device-v2/{deviceId}/command/card-link": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/DeviceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Player Commands"
+        ],
+        "summary": "Link card via REST",
+        "description": "Links a card to a player via REST (alternative to MQTT).\nDiscovered via firmware string analysis.\n",
+        "operationId": "cardLinkCommand",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "cardId",
+                  "deviceId"
+                ],
+                "properties": {
+                  "cardId": {
+                    "type": "string"
+                  },
+                  "deviceId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Card linked"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/content/cardlists": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "Get store catalog",
+        "description": "Returns the Yoto Store card catalog. Discovered via firmware\nstring analysis.\n",
+        "operationId": "getStoreCatalog",
+        "responses": {
+          "200": {
+            "description": "Catalog list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/content/{cardId}": {
+      "parameters": [
+        {
+          "name": "cardId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "iYIMF"
+        }
+      ],
+      "delete": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "Delete content",
+        "description": "Deletes content. Likely admin/internal. Discovered via firmware\nstring analysis.\n",
+        "operationId": "deleteContent",
+        "responses": {
+          "200": {
+            "description": "Content deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/user/family/mine": {
+      "get": {
+        "tags": [
+          "User"
+        ],
+        "summary": "Get family members",
+        "description": "Returns family members associated with the authenticated account.\nDiscovered via firmware string analysis.\n",
+        "operationId": "getFamilyMembers",
+        "responses": {
+          "200": {
+            "description": "Family members",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/next": {
+      "get": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Content sync next batch",
+        "description": "Content sync coordination. Returns the next batch of content to\ndownload. Uses `sync.api.yotoplay.com` server.\n",
+        "operationId": "syncNext",
+        "servers": [
+          {
+            "url": "https://sync.api.yotoplay.com"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "accel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sync batch"
+          }
+        }
+      }
+    },
+    "/recache": {
+      "get": {
+        "tags": [
+          "Sync"
+        ],
+        "summary": "Content recache",
+        "description": "Triggers a content recache / refresh. Uses `sync.api.yotoplay.com`\nserver.\n",
+        "operationId": "syncRecache",
+        "servers": [
+          {
+            "url": "https://sync.api.yotoplay.com"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recache triggered"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Auth0 access token obtained via device-code or refresh flow"
+      },
+      "deviceCert": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "X.509 device certificate embedded in the player firmware. Used for\nmutual TLS authentication on device provisioning and OTA endpoints.\nNot usable by third-party clients.\n"
+      }
+    },
+    "parameters": {
+      "DeviceId": {
+        "name": "deviceId",
+        "in": "path",
+        "required": true,
+        "description": "The Yoto device ID (e.g. `abc123`)",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Invalid or expired Bearer token",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Insufficient scope or unauthorized resource",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "error_description": {
+            "type": "string"
+          }
+        }
+      },
+      "Device": {
+        "type": "object",
+        "required": [
+          "deviceId",
+          "name"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "Unique device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "User-assigned or default device name"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "deviceType": {
+            "type": "string",
+            "description": "SKU short code (e.g. `minie`, `v3e`)",
+            "nullable": true
+          },
+          "deviceFamily": {
+            "type": "string",
+            "description": "Product line (`v1`, `v2`, `v3`, `mini`)",
+            "nullable": true
+          },
+          "deviceGroup": {
+            "type": "string",
+            "nullable": true
+          },
+          "generation": {
+            "type": "string",
+            "description": "e.g. `gen3`",
+            "nullable": true
+          },
+          "formFactor": {
+            "type": "string",
+            "description": "`mini` or `standard`",
+            "nullable": true
+          },
+          "releaseChannel": {
+            "type": "string",
+            "description": "`general`, `internal`",
+            "nullable": true
+          },
+          "hasUserGivenName": {
+            "type": "boolean",
+            "default": false
+          },
+          "online": {
+            "type": "boolean",
+            "description": "**Not part of the Device schema in the client library** \u2014 this\nfield is split out into `PlayerStatus.is_online` because it is\nmutable over time.\n"
+          }
+        }
+      },
+      "DeviceWithConfig": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Device"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "online": {
+                "type": "boolean"
+              },
+              "releaseChannelVersion": {
+                "type": "string",
+                "description": "Firmware version",
+                "nullable": true
+              },
+              "popCode": {
+                "type": "string",
+                "nullable": true
+              },
+              "activationPopCode": {
+                "type": "string",
+                "nullable": true
+              },
+              "releaseChannelId": {
+                "type": "string",
+                "nullable": true
+              },
+              "mac": {
+                "type": "string",
+                "nullable": true
+              },
+              "geoTimezone": {
+                "type": "string",
+                "nullable": true
+              },
+              "errorCode": {
+                "type": "string",
+                "nullable": true
+              },
+              "config": {
+                "$ref": "#/components/schemas/RawPlayerConfig"
+              },
+              "status": {
+                "$ref": "#/components/schemas/RawDeviceStatus"
+              }
+            }
+          }
+        ]
+      },
+      "RawPlayerConfig": {
+        "type": "object",
+        "description": "The server returns most numeric and boolean values as **strings**\n(e.g. `\"100\"`, `\"1\"`, `\"0\"`). Booleans may also appear as JSON\n`true`/`false`.\n",
+        "properties": {
+          "dayTime": {
+            "type": "string",
+            "description": "HH:MM"
+          },
+          "dayDisplayBrightness": {
+            "type": "string",
+            "description": "\"auto\" or \"0\"-\"100\""
+          },
+          "ambientColour": {
+            "type": "string",
+            "description": "Hex color (e.g. `#40bfd9`)"
+          },
+          "maxVolumeLimit": {
+            "type": "string",
+            "description": "Day max volume (0-16)"
+          },
+          "dayYotoDaily": {
+            "type": "string",
+            "nullable": true
+          },
+          "dayYotoRadio": {
+            "type": "string",
+            "nullable": true
+          },
+          "daySoundsOff": {
+            "type": "string",
+            "description": "\"1\" or \"0\""
+          },
+          "nightTime": {
+            "type": "string",
+            "description": "HH:MM"
+          },
+          "nightDisplayBrightness": {
+            "type": "string",
+            "description": "\"auto\" or \"0\"-\"100\""
+          },
+          "nightAmbientColour": {
+            "type": "string"
+          },
+          "nightMaxVolumeLimit": {
+            "type": "string"
+          },
+          "nightYotoDaily": {
+            "type": "string",
+            "nullable": true
+          },
+          "nightYotoRadio": {
+            "type": "string",
+            "nullable": true
+          },
+          "nightSoundsOff": {
+            "type": "string"
+          },
+          "clockFace": {
+            "type": "string",
+            "example": "digital-sun"
+          },
+          "hourFormat": {
+            "type": "string",
+            "description": "12 or 24"
+          },
+          "bluetoothEnabled": {
+            "type": "string"
+          },
+          "btHeadphonesEnabled": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "headphonesVolumeLimited": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "repeatAll": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "shutdownTimeout": {
+            "type": "string",
+            "description": "Seconds"
+          },
+          "displayDimTimeout": {
+            "type": "string",
+            "description": "Seconds"
+          },
+          "displayDimBrightness": {
+            "type": "string",
+            "description": "0-100"
+          },
+          "locale": {
+            "type": "string",
+            "example": "en"
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Europe/London"
+          },
+          "systemVolume": {
+            "type": "string",
+            "description": "0-100"
+          },
+          "volumeLevel": {
+            "type": "string",
+            "description": "e.g. `safe`"
+          },
+          "logLevel": {
+            "type": "string",
+            "description": "e.g. `error`, `none`"
+          },
+          "showDiagnostics": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "pauseVolumeDown": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "pausePowerButton": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "alarms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Comma-separated alarm strings:\n`days_enabled,HH:MM,sound_id,,,volume,enabled_int`\n"
+          }
+        }
+      },
+      "ConfigUpdatePayload": {
+        "type": "object",
+        "description": "Same keys as `RawPlayerConfig` but sent as a **partial** update.\nOmitted keys are preserved by the server.\n",
+        "properties": {
+          "dayTime": {
+            "type": "string"
+          },
+          "dayDisplayBrightness": {
+            "type": "string"
+          },
+          "ambientColour": {
+            "type": "string"
+          },
+          "maxVolumeLimit": {
+            "type": "string"
+          },
+          "dayYotoDaily": {
+            "type": "string"
+          },
+          "dayYotoRadio": {
+            "type": "string"
+          },
+          "daySoundsOff": {
+            "type": "string"
+          },
+          "nightTime": {
+            "type": "string"
+          },
+          "nightDisplayBrightness": {
+            "type": "string"
+          },
+          "nightAmbientColour": {
+            "type": "string"
+          },
+          "nightMaxVolumeLimit": {
+            "type": "string"
+          },
+          "nightYotoDaily": {
+            "type": "string"
+          },
+          "nightYotoRadio": {
+            "type": "string"
+          },
+          "nightSoundsOff": {
+            "type": "string"
+          },
+          "clockFace": {
+            "type": "string"
+          },
+          "hourFormat": {
+            "type": "string"
+          },
+          "bluetoothEnabled": {
+            "type": "string"
+          },
+          "btHeadphonesEnabled": {
+            "type": "string"
+          },
+          "headphonesVolumeLimited": {
+            "type": "string"
+          },
+          "repeatAll": {
+            "type": "string"
+          },
+          "shutdownTimeout": {
+            "type": "string"
+          },
+          "displayDimTimeout": {
+            "type": "string"
+          },
+          "displayDimBrightness": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "systemVolume": {
+            "type": "string"
+          },
+          "volumeLevel": {
+            "type": "string"
+          },
+          "logLevel": {
+            "type": "string"
+          },
+          "showDiagnostics": {
+            "type": "string"
+          },
+          "pauseVolumeDown": {
+            "type": "string"
+          },
+          "pausePowerButton": {
+            "type": "string"
+          },
+          "alarms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RawDeviceStatus": {
+        "type": "object",
+        "description": "Undocumented sub-block inside `GET /config`. Uses shorter field\nnames and 0/1 integers for booleans. The `temp` field is a\n`\"battery:device\"` \u00b0C string.\n",
+        "properties": {
+          "activeCard": {
+            "type": "string",
+            "nullable": true,
+            "description": "Card ID or \"none\""
+          },
+          "ssid": {
+            "type": "string",
+            "nullable": true
+          },
+          "wifiStrength": {
+            "type": "integer",
+            "nullable": true
+          },
+          "nightlightMode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Hex code or \"off\""
+          },
+          "batteryLevel": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0-100"
+          },
+          "volume": {
+            "type": "integer",
+            "nullable": true,
+            "description": "System volume 0-100"
+          },
+          "userVolume": {
+            "type": "integer",
+            "nullable": true,
+            "description": "User volume 0-100"
+          },
+          "als": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Ambient light sensor reading"
+          },
+          "freeDisk": {
+            "type": "integer",
+            "nullable": true
+          },
+          "totalDisk": {
+            "type": "integer",
+            "nullable": true
+          },
+          "upTime": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Seconds"
+          },
+          "utcTime": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Unix timestamp"
+          },
+          "utcOffset": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Seconds from UTC"
+          },
+          "charging": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0 or 1"
+          },
+          "headphones": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0 or 1"
+          },
+          "bluetoothHp": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0 or 1"
+          },
+          "bgDownload": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0 or 1"
+          },
+          "powerSrc": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0=BATTERY, 1=V2_DOCK, 2=USB_C, 3=QI_DOCK"
+          },
+          "cardInserted": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0=NONE, 1=PHYSICAL, 2=REMOTE, 3=STREAMING"
+          },
+          "day": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0=NIGHT, 1=DAY"
+          },
+          "temp": {
+            "type": "string",
+            "nullable": true,
+            "description": "Format: \"battery:device\" \u00b0C (e.g. \"24:18\")"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "PlayerStatus": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "isOnline": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "uptime": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Seconds"
+          },
+          "utcTime": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Unix timestamp"
+          },
+          "utcOffsetSeconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "batteryLevelPercentage": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0-100"
+          },
+          "isCharging": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "powerSource": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0=BATTERY, 1=V2_DOCK, 2=USB_C, 3=QI_DOCK"
+          },
+          "networkSsid": {
+            "type": "string",
+            "nullable": true
+          },
+          "wifiStrength": {
+            "type": "integer",
+            "nullable": true,
+            "description": "dBm"
+          },
+          "averageDownloadSpeedBytesSecond": {
+            "type": "integer",
+            "nullable": true
+          },
+          "isBackgroundDownloadActive": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "freeDiskSpaceBytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "totalDiskSpaceBytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "activeCard": {
+            "type": "string",
+            "nullable": true,
+            "description": "Card ID or \"none\""
+          },
+          "cardInsertionState": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0=NONE, 1=PHYSICAL, 2=REMOTE, 3=STREAMING"
+          },
+          "systemVolumePercentage": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0-100"
+          },
+          "userVolumePercentage": {
+            "type": "integer",
+            "nullable": true,
+            "description": "0-100"
+          },
+          "isAudioDeviceConnected": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "isBluetoothAudioConnected": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "nightlightMode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Hex code or \"off\""
+          },
+          "dayMode": {
+            "type": "integer",
+            "nullable": true,
+            "description": "-1=UNKNOWN, 0=NIGHT, 1=DAY"
+          },
+          "ambientLightSensorReading": {
+            "type": "integer",
+            "nullable": true
+          },
+          "temperatureCelcius": {
+            "type": "string",
+            "nullable": true,
+            "description": "Stringified integer (e.g. `\"24\"`) or `\"notSupported\"`.\nA value of `\"0\"` means unknown.\n"
+          }
+        }
+      },
+      "LibraryCard": {
+        "type": "object",
+        "required": [
+          "cardId"
+        ],
+        "properties": {
+          "cardId": {
+            "type": "string"
+          },
+          "card": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "nullable": true
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "author": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "stories": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "cover": {
+                    "type": "object",
+                    "properties": {
+                      "imageL": {
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                      },
+                      "seriesorder": {
+                        "type": "integer",
+                        "nullable": true
+                      },
+                      "seriestitle": {
+                        "type": "string",
+                        "nullable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CardDetail": {
+        "type": "object",
+        "required": [
+          "title",
+          "content"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string",
+                "nullable": true
+              },
+              "author": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "content": {
+            "type": "object",
+            "required": [
+              "chapters"
+            ],
+            "properties": {
+              "chapters": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Chapter"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Chapter": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Chapter identifier (e.g. `01-INT`)"
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "icon16x16": {
+                "type": "string",
+                "format": "uri",
+                "nullable": true
+              }
+            }
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "duration": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Seconds"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Track"
+            }
+          }
+        }
+      },
+      "Track": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "icon16x16": {
+                "type": "string",
+                "format": "uri",
+                "nullable": true
+              }
+            }
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "duration": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Seconds"
+          },
+          "format": {
+            "type": "string",
+            "example": "aac",
+            "nullable": true
+          },
+          "channels": {
+            "type": "string",
+            "example": "mono",
+            "nullable": true
+          },
+          "type": {
+            "type": "string",
+            "example": "audio",
+            "nullable": true
+          },
+          "trackUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true,
+            "description": "Signed URL to the audio file"
+          }
+        }
+      },
+      "CardGroup": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "familyId": {
+            "type": "string",
+            "nullable": true
+          },
+          "imageId": {
+            "type": "string",
+            "nullable": true
+          },
+          "imageUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "lastModifiedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "contentId": {
+                  "type": "string"
+                },
+                "addedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "x-mqtt-broker": {
+      "host": "aqrphjqbp3u2z-ats.iot.eu-west-2.amazonaws.com",
+      "port": 443,
+      "transport": "websockets",
+      "tls": true,
+      "keepalive": 60,
+      "authorizer": "PublicJWTAuthorizer",
+      "auth": {
+        "username": "_?x-amz-customauthorizer-name=PublicJWTAuthorizer",
+        "password": "{access_token}"
+      }
+    },
+    "x-mqtt-topics": {
+      "subscribe": [
+        {
+          "topic": "device/{deviceId}/data/events",
+          "description": "Real-time playback events (pushed spontaneously)",
+          "schema": {
+            "$ref": "#/components/schemas/MqttPlaybackEvent"
+          }
+        },
+        {
+          "topic": "device/{deviceId}/data/status",
+          "description": "Telemetry snapshot. **Never pushed spontaneously** \u2014 only after\npublishing to `device/{deviceId}/command/status/request`.\n",
+          "schema": {
+            "$ref": "#/components/schemas/MqttStatusEvent"
+          }
+        }
+      ],
+      "publish": [
+        {
+          "topic": "device/{deviceId}/command/card/start",
+          "description": "Play a card",
+          "payload": {
+            "type": "object",
+            "required": [
+              "uri"
+            ],
+            "properties": {
+              "uri": {
+                "type": "string",
+                "example": "https://yoto.io/iYIMF"
+              },
+              "chapterKey": {
+                "type": "string"
+              },
+              "trackKey": {
+                "type": "string"
+              },
+              "secondsIn": {
+                "type": "integer"
+              },
+              "cutOff": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "topic": "device/{deviceId}/command/card/pause",
+          "description": "Pause playback"
+        },
+        {
+          "topic": "device/{deviceId}/command/card/resume",
+          "description": "Resume playback"
+        },
+        {
+          "topic": "device/{deviceId}/command/card/stop",
+          "description": "Stop playback"
+        },
+        {
+          "topic": "device/{deviceId}/command/volume/set",
+          "description": "Set volume (raw 0-16)",
+          "payload": {
+            "type": "object",
+            "required": [
+              "volume"
+            ],
+            "properties": {
+              "volume": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 16
+              }
+            }
+          }
+        },
+        {
+          "topic": "device/{deviceId}/command/sleep-timer/set",
+          "description": "Set sleep timer",
+          "payload": {
+            "type": "object",
+            "required": [
+              "seconds"
+            ],
+            "properties": {
+              "seconds": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "topic": "device/{deviceId}/command/ambients/set",
+          "description": "Set ambient RGB color",
+          "payload": {
+            "type": "object",
+            "required": [
+              "r",
+              "g",
+              "b"
+            ],
+            "properties": {
+              "r": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "g": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "b": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            }
+          }
+        },
+        {
+          "topic": "device/{deviceId}/command/reboot",
+          "description": "Reboot the player"
+        },
+        {
+          "topic": "device/{deviceId}/command/events/request",
+          "description": "Request a fresh events push"
+        },
+        {
+          "topic": "device/{deviceId}/command/status/request",
+          "description": "Request a fresh status push"
+        }
+      ]
+    },
+    "x-mqtt-schemas": {
+      "MqttPlaybackEvent": {
+        "type": "object",
+        "properties": {
+          "eventUtc": {
+            "type": "integer"
+          },
+          "cardId": {
+            "type": "string",
+            "nullable": true
+          },
+          "chapterKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "chapterTitle": {
+            "type": "string",
+            "nullable": true
+          },
+          "trackKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "trackTitle": {
+            "type": "string",
+            "nullable": true
+          },
+          "trackLength": {
+            "type": "integer",
+            "nullable": true
+          },
+          "position": {
+            "type": "integer",
+            "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "nullable": true
+          },
+          "playbackStatus": {
+            "type": "string",
+            "enum": [
+              "playing",
+              "paused",
+              "stopped"
+            ],
+            "nullable": true
+          },
+          "repeatAll": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "streaming": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "volume": {
+            "type": "integer",
+            "description": "Raw hardware volume 0-16",
+            "nullable": true
+          },
+          "volumeMax": {
+            "type": "integer",
+            "description": "User-configured cap 0-16",
+            "nullable": true
+          },
+          "sleepTimerSeconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "sleepTimerActive": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "playbackWait": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "requestId": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MqttStatusEvent": {
+        "type": "object",
+        "description": "Uses the same short keys as `RawDeviceStatus`. The payload may be\nwrapped in a `status` object or sent flat.\n",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/RawDeviceStatus"
+          }
+        }
+      }
+    }
+  }
+}
