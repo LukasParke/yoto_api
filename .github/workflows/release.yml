@@ -41,7 +41,7 @@ jobs:
           git push origin HEAD:master --tags
           gh release create "${TAG}" --title "${TAG}" --notes "${NOTES}"
       - if: ${{ steps.semantic_release_info.outputs.version != '' }}
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.x"
       - name: Build package
